@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+database/data/
+database/backups/*
+!database/backups/.gitkeep
+infrastructure/nginx/certs/
+infrastructure/terraform/.terraform/
+*.tfstate*
+*.log
+.DS_Store
+coverage/
