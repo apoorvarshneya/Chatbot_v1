@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NEURIX</title>
+<meta name="claude:search" content="An e-ink styled chat app that auto-detects task type (research, thinking/reasoning, code, general) from the prompt and routes to a matching AI provider (Gemini, Claude, OpenAI, Groq). User enters their own API keys in a settings panel. Looks like a minimalist black-and-white e-reader screen with a paper-grain texture.">
+<style>
+  :root{
+    --bg:#f2f0ea; --ink:#1c1c1a; --paper:#e8e5dc; --line:#c9c5b8;
+    --accent:#3a3a36; --muted:#6b6a63; --tag:#dcd8cb;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#1b1b19; --ink:#e8e5dc; --paper:#232320; --line:#3a392f;
+      --accent:#cfccbf; --muted:#9a988c; --tag:#2c2b24;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#1b1b19; --ink:#e8e5dc; --paper:#232320; --line:#3a392f;
+    --accent:#cfccbf; --muted:#9a988c; --tag:#2c2b24;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family: Georgia, 'Times New Roman', serif;
+    padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+    display:flex; flex-direction:column;
+  }
+  header{
+    padding:16px 18px; border-bottom:2px solid var(--ink);
+    display:grid; grid-template-columns:auto 1fr auto; align-items:center;
+    position:sticky; top:0; background:var(--bg); z-index:5;
+  }
+  header .spacer{width:1px;}
+  #historyBtn{grid-column:1; justify-self:start;}
+  h1{font-size:30px; margin:0; letter-spacing:1px; text-align:center; grid-column:2;}
+  h1 span{display:block; color:var(--muted); font-weight:normal; font-size:12px; letter-spacing:0.5px; margin-top:2px;}
+  #settingsBtn{grid-column:3; justify-self:end;}
+  #historyPanel{
+    position:fixed; top:0; left:0; height:100%; width:min(280px,80vw); background:var(--bg);
+    border-right:2px solid var(--ink); z-index:20; transform:translateX(-100%); transition:transform 0.2s ease;
+    padding:18px; overflow-y:auto; padding-top:calc(18px + env(safe-area-inset-top,0px));
+  }
+  #historyPanel.open{transform:translateX(0);}
+  #historyOverlay{
+    position:fixed; inset:0; background:rgba(0,0,0,0.3); z-index:19; display:none;
+  }
+  #historyOverlay.open{display:block;}
+  .hist-item{
+    padding:8px 10px; border:1px solid var(--line); border-radius:3px; margin-bottom:8px;
+    cursor:pointer; font-size:13px;
+  }
+  .hist-item:hover{background:var(--tag);}
+  .hist-empty{color:var(--muted); font-size:13px;}
+  button{
+    font-family:inherit; background:var(--paper); color:var(--ink);
+    border:1.5px solid var(--ink); padding:7px 12px; border-radius:3px;
+    cursor:pointer; font-size:13px;
+  }
+  button:hover{background:var(--tag);}
+  #chat{
+    flex:1; overflow-y:auto; padding:18px; max-width:720px; width:100%;
+    margin:0 auto; display:flex; flex-direction:column; gap:14px;
+  }
+  .msg{max-width:88%; padding:10px 14px; border-radius:2px; line-height:1.5; font-size:15px; white-space:pre-wrap;}
+  .user{align-self:flex-end; background:var(--paper); border:1px solid var(--line);}
+  .bot{align-self:flex-start; border-left:3px solid var(--ink); padding-left:12px;}
+  .tag{display:inline-block; font-size:10.5px; text-transform:uppercase; letter-spacing:1px;
+       background:var(--tag); padding:2px 7px; border-radius:2px; margin-bottom:6px; color:var(--muted);}
+  .err{color:#8a3b2b;}
+  footer{
+    padding:12px 18px; max-width:720px;
+    width:100%; margin:0 auto; display:flex; gap:8px;
+  }
+  textarea{
+    flex:1; font-family:inherit; font-size:15px; background:var(--paper); color:var(--ink);
+    border:1.5px solid var(--ink); border-radius:3px; padding:10px; resize:none; height:46px;
+  }
+  dialog{
+    border:2px solid var(--ink); border-radius:4px; background:var(--bg); color:var(--ink);
+    width:min(480px,90vw); padding:0; position:relative;
+  }
+  .dlg-close{
+    position:absolute; top:12px; right:12px; border:2.5px solid var(--ink); background:var(--bg);
+    font-size:18px; font-weight:bold; line-height:1; width:36px; height:36px; border-radius:50%;
+    padding:0; cursor:pointer; color:var(--ink); display:flex; align-items:center; justify-content:center;
+  }
+  .dlg-close:hover{background:var(--tag);}
+  dialog::backdrop{background:rgba(0,0,0,0.35);}
+  .dlg-body{padding:18px;}
+  .field{margin-bottom:12px;}
+  label{display:block; font-size:12px; text-transform:uppercase; letter-spacing:0.5px; color:var(--muted); margin-bottom:4px;}
+  input[type=text], input[type=password]{
+    width:100%; font-family:inherit; font-size:14px; padding:8px; border:1px solid var(--line);
+    border-radius:3px; background:var(--paper); color:var(--ink);
+  }
+  .route-row{display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px;}
+  .dlg-actions{display:flex; justify-content:flex-end; gap:8px; padding:12px 18px; border-top:1px solid var(--line);}
+  .hint{font-size:11.5px; color:var(--muted); margin-top:4px;}
+  .empty{color:var(--muted); text-align:center; margin-top:40px; font-size:14px;}
+  .attach-strip{display:flex; gap:8px; flex-wrap:wrap; padding:0 18px; max-width:720px; width:100%; margin:0 auto;}
+  .attach-chip{display:flex; align-items:center; gap:6px; background:var(--paper); border:1px solid var(--line);
+    border-radius:3px; padding:4px 8px; font-size:12px;}
+  .attach-chip img{height:28px; width:28px; object-fit:cover; border-radius:2px;}
+  .attach-chip button{padding:2px 6px; font-size:11px;}
+  .custom-row{display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); font-size:13px;}
+  .custom-row button{padding:2px 8px; font-size:11px;}
+  .addbox{border:1px dashed var(--line); border-radius:3px; padding:10px; margin-top:8px;}
+  .addbox .field{margin-bottom:8px;}
+  .small{font-size:12px; padding:5px 9px;}
+</style>
+</head>
+<body>
+<header>
+  <button id="historyBtn" aria-label="Chat history">☰</button>
+  <h1>NEURIX<span id="themeLabel"></span></h1>
+  <button id="settingsBtn">⚙ Settings</button>
+</header>
+
+<div id="historyOverlay"></div>
+<div id="historyPanel">
+  <h3 style="margin-top:0;">Chats</h3>
+  <div id="historyList"><p class="hist-empty">No earlier chats this session yet.</p></div>
+  <p class="hint" style="margin-top:14px;">Chats live only in this tab — closing or refreshing clears them.</p>
+</div>
+
+<div id="chat"><div class="empty">Ask something. The task type is auto-detected and routed to the matching provider.<br>Open Settings to add your API keys, or add your own custom APIs.</div></div>
+
+<div id="attachStrip" class="attach-strip"></div>
+
+<footer>
+  <textarea id="input" placeholder="Type a message…"></textarea>
+  <button id="sendBtn">Send</button>
+</footer>
+
+<dialog id="termsDlg">
+  <div class="dlg-body" style="max-height:70vh; overflow-y:auto;">
+    <h2 style="margin-top:0;">Terms, Privacy &amp; Design Principles</h2>
+
+    <p><strong>01. Zero-App Data Storage</strong><br>
+    Your conversations and search history are not intentionally stored or maintained by this application. No personal chat database or user-history archive is maintained.</p>
+
+    <p><strong>02. Privacy-First API Routing</strong><br>
+    Your prompts are routed directly to the selected AI provider through its API. The application operator can monitor API usage and operational metrics. AI providers may process request content according to their respective API privacy and retention policies.</p>
+
+    <p><strong>03. No Chat Sharing</strong><br>
+    Your conversations are private within the application. There is no built-in functionality to publish, distribute or share chat histories with other users.</p>
+
+    <p><strong>04. No Unnecessary Tracking</strong><br>
+    The application is designed without advertising trackers, behavioural profiling or unnecessary analytics. Any technical telemetry required for API operations is kept separate from conversation history.</p>
+
+    <p><strong>05. Intelligent AI Auto-Routing</strong><br>
+    The routing engine intelligently selects an appropriate AI model based on the request, availability and configured routing logic, aiming to deliver relevant and efficient responses.</p>
+
+    <p><strong>06. API Transparency</strong><br>
+    AI requests are processed using third-party API services. API consumption, request counts and associated operational costs may be visible to the API account owner. Provider-side processing is governed by the respective provider's policies.</p>
+
+    <p><strong>07. Lightweight Architecture</strong><br>
+    Designed with simplicity and efficiency in mind. Minimal interface overhead, streamlined interactions and an emphasis on responsive performance.</p>
+
+    <p><strong>08. E-Ink Inspired Experience</strong><br>
+    A minimalist monochrome interface inspired by E-Ink displays. Reduced visual clutter, subtle contrast and a timeless aesthetic designed for a comfortable reading experience and less visual distraction.</p>
+
+    <p><strong>09. Independent Development</strong><br>
+    An independently developed AI interface. Third-party AI models and APIs remain the intellectual property and responsibility of their respective providers. This application is not officially affiliated with those providers.</p>
+
+    <p><strong>10. The Creator</strong><br>
+    Conceptualised, engineered and developed with ❤️ by <strong>Apoorv</strong>.</p>
+
+    <p>GitHub: <a href="https://github.com/apoorvarshneya" target="_blank" rel="noopener">https://github.com/apoorvarshneya</a></p>
+
+    <p style="font-style:italic; text-align:center; margin-top:18px;">Built with curiosity. Engineered with purpose. Designed around privacy.</p>
+  </div>
+  <div class="dlg-actions">
+    <button id="agreeTermsBtn">I Agree</button>
+  </div>
+</dialog>
+
+<dialog id="settingsDlg">
+  <button class="dlg-close" id="closeSettingsX" aria-label="Close">✕</button>
+  <div class="dlg-body">
+    <p style="font-size:17px; font-weight:bold; margin:0 0 4px;">Made with ❤️ by Apoorv</p>
+    <p style="font-size:13px; color:var(--muted); margin:0 0 16px;">Chat away, clear your doubts, and let curiosity do the talking!</p>
+    <h3 style="margin-top:0;">API Keys</h3>
+    <div class="field">
+      <label>Gemini (research) — key</label>
+      <input type="password" id="k_gemini" placeholder="AIza...">
+      <div class="hint">Google AI Studio key. Used for research-style questions.</div>
+    </div>
+    <div class="field">
+      <label>Anthropic Claude (thinking/reasoning) — key</label>
+      <input type="password" id="k_claude" placeholder="sk-ant-...">
+      <div class="hint">Note: Anthropic's API blocks direct browser calls (CORS) — see note below.</div>
+    </div>
+    <div class="field">
+      <label>OpenAI (general/code) — key</label>
+      <input type="password" id="k_openai" placeholder="sk-...">
+    </div>
+    <div class="field">
+      <label>Groq (fast / fallback) — key</label>
+      <input type="password" id="k_groq" placeholder="gsk_...">
+    </div>
+    <h3>Routing (editable)</h3>
+    <div id="routingList"></div>
+
+    <h3>Custom APIs</h3>
+    <div id="customList"></div>
+    <div class="addbox">
+      <div class="field">
+        <label>Name</label>
+        <input type="text" id="c_name" placeholder="e.g. Mistral, OpenRouter, Together">
+      </div>
+      <div class="field">
+        <label>Endpoint URL (OpenAI-compatible /chat/completions)</label>
+        <input type="text" id="c_url" placeholder="https://api.example.com/v1/chat/completions">
+      </div>
+      <div class="field">
+        <label>Model name</label>
+        <input type="text" id="c_model" placeholder="e.g. mistral-large-latest">
+      </div>
+      <div class="field">
+        <label>API key</label>
+        <input type="password" id="c_key" placeholder="pasted key, sent as Bearer token">
+      </div>
+      <div class="field">
+        <label>Trigger keywords (comma-separated, checked before the built-in routes)</label>
+        <input type="text" id="c_keywords" placeholder="e.g. translate, summarize">
+      </div>
+      <button class="small" id="addCustomBtn">+ Add this API</button>
+      <p class="hint">Assumes an OpenAI-style request/response shape (most "OpenAI-compatible" free APIs — OpenRouter, Groq, Together, Mistral, Fireworks — follow this). A provider with a different shape won't work here without changes.</p>
+    </div>
+
+    <p class="hint">Keys are kept only in this browser tab's memory — not saved anywhere, cleared on refresh.</p>
+    <p class="hint" style="margin-top:10px;">🔒 This site stores no data of yours anywhere — nothing is written to a server or database. Each API call goes straight from your browser to that provider, so no other app, site, or person can see or mix up your chats. Still, keys typed here live in this browser tab only — don't paste them on a shared or public computer, and treat this as a personal tool rather than a public deployment.</p>
+  </div>
+  <div class="dlg-actions">
+    <button id="closeSettings">Done</button>
+  </div>
+</dialog>
+
+<script>
+const state = {
+  keys: { gemini:'', claude:'', openai:'', groq:'' },
+  routes: [
+    { label:'Research / facts / "what is" / "look up"', keywords:['research','what is','who is','look up','find information','facts about','history of'], provider:'gemini' },
+    { label:'Thinking / reasoning / "why" / "explain logic" / plan', keywords:['why','reason','think through','logic','strategy','plan','analyze','trade-off'], provider:'claude' },
+    { label:'Code / programming / debug', keywords:['code','function','bug','debug','script','program','error','stack trace','regex'], provider:'openai' },
+    { label:'Everything else (fallback)', keywords:[], provider:'groq' }
+  ],
+  customProviders: [], // {id, name, url, model, key, keywords:[]}
+  attachments: [], // {type:'image'|'file', name, dataUrl?, text?}
+  history: [] // {id, title, html}
+};
+
+const chatEl = document.getElementById('chat');
+const inputEl = document.getElementById('input');
+
+// --- chat history (in-session only, nothing persisted) ---
+const historyPanel = document.getElementById('historyPanel');
+const historyOverlay = document.getElementById('historyOverlay');
+function openHistory(){ historyPanel.classList.add('open'); historyOverlay.classList.add('open'); }
+function closeHistory(){ historyPanel.classList.remove('open'); historyOverlay.classList.remove('open'); }
+
+function startNewChat(){
+  const firstUserMsg = chatEl.querySelector('.user');
+  if(firstUserMsg){
+    const title = firstUserMsg.textContent.slice(0,40) + (firstUserMsg.textContent.length>40?'…':'');
+    state.history.push({ id: Date.now().toString(36), title, html: chatEl.innerHTML });
+    renderHistoryList();
+  }
+  chatEl.innerHTML = '<div class="empty">Ask something. The task type is auto-detected and routed to the matching provider.<br>Open Settings to add your API keys, or add your own custom APIs.</div>';
+  state.attachments = [];
+  renderAttachStrip();
+}
+
+document.getElementById('historyBtn').onclick = ()=>{
+  startNewChat();
+  openHistory();
+};
+historyOverlay.onclick = closeHistory;
+
+function renderHistoryList(){
+  const list = document.getElementById('historyList');
+  if(state.history.length===0){ list.innerHTML = '<p class="hist-empty">No earlier chats this session yet.</p>'; return; }
+  list.innerHTML='';
+  state.history.slice().reverse().forEach(h=>{
+    const item = document.createElement('div');
+    item.className='hist-item';
+    item.textContent = h.title;
+    item.onclick = ()=>{ chatEl.innerHTML = h.html; closeHistory(); };
+    list.appendChild(item);
+  });
+}
+
+
+
+function detectProvider(text){
+  const t = text.toLowerCase();
+  // custom providers take priority
+  for(const c of state.customProviders){
+    if(c.keywords.length && c.keywords.some(k => t.includes(k))) return {provider:'custom:'+c.id, reason:c.name + ' (custom)'};
+  }
+  for(const r of state.routes){
+    if(r.keywords.length && r.keywords.some(k => t.includes(k))) return {provider:r.provider, reason:r.label};
+  }
+  return {provider:'groq', reason:'Everything else (fallback)'};
+}
+
+function addMsg(role, text, tag){
+  if(chatEl.querySelector('.empty')) chatEl.innerHTML='';
+  const div = document.createElement('div');
+  div.className = 'msg ' + (role==='user'?'user':'bot');
+  if(tag){
+    const t = document.createElement('div');
+    t.className='tag'; t.textContent=tag;
+    div.appendChild(t);
+  }
+  const body = document.createElement('div');
+  body.textContent = text;
+  div.appendChild(body);
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return body;
+}
+
+async function callGemini(prompt, key){
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`,{
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ contents:[{ parts:[{text:prompt}] }] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || 'Gemini request failed');
+  return data?.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '(empty response)';
+}
+
+async function callOpenAI(prompt, key){
+  const res = await fetch('https://api.openai.com/v1/chat/completions',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
+    body: JSON.stringify({ model:'gpt-4o-mini', messages:[{role:'user',content:prompt}] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || 'OpenAI request failed');
+  return data?.choices?.[0]?.message?.content || '(empty response)';
+}
+
+async function callGroq(prompt, key){
+  const res = await fetch('https://api.groq.com/openai/v1/chat/completions',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
+    body: JSON.stringify({ model:'llama-3.3-70b-versatile', messages:[{role:'user',content:prompt}] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || 'Groq request failed');
+  return data?.choices?.[0]?.message?.content || '(empty response)';
+}
+
+async function callClaude(prompt, key){
+  // Anthropic's API does not allow direct browser calls (no CORS) — this will fail
+  // in a published page. It is included for completeness / to run via your own
+  // backend proxy. See note shown to the user.
+  const res = await fetch('https://api.anthropic.com/v1/messages',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01'},
+    body: JSON.stringify({ model:'claude-sonnet-4-6', max_tokens:1000, messages:[{role:'user',content:prompt}] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || 'Claude request failed');
+  return data?.content?.map(c=>c.text||'').join('') || '(empty response)';
+}
+
+async function callCustom(prompt, provider){
+  const res = await fetch(provider.url,{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':`Bearer ${provider.key}`},
+    body: JSON.stringify({ model:provider.model, messages:[{role:'user',content:prompt}] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || (provider.name+' request failed'));
+  return data?.choices?.[0]?.message?.content || '(empty response)';
+}
+
+const dispatch = { gemini:callGemini, openai:callOpenAI, groq:callGroq, claude:callClaude };
+const labelMap = { gemini:'Gemini · research', openai:'OpenAI · code/general', groq:'Groq · fallback', claude:'Claude · reasoning' };
+
+function buildPromptWithAttachments(text){
+  let combined = text;
+  const fileTexts = state.attachments.filter(a=>a.type==='file');
+  fileTexts.forEach(f=>{ combined += `\n\n[Attached file: ${f.name}]\n${f.text}`; });
+  return combined;
+}
+
+function renderAttachStrip(){
+  const strip = document.getElementById('attachStrip');
+  strip.innerHTML='';
+  state.attachments.forEach((a,i)=>{
+    const chip = document.createElement('div');
+    chip.className='attach-chip';
+    if(a.type==='image'){
+      const img = document.createElement('img'); img.src=a.dataUrl; chip.appendChild(img);
+    }
+    const nameSpan = document.createElement('span'); nameSpan.textContent = a.name;
+    chip.appendChild(nameSpan);
+    const rm = document.createElement('button'); rm.textContent='✕';
+    rm.onclick = ()=>{ state.attachments.splice(i,1); renderAttachStrip(); };
+    chip.appendChild(rm);
+    strip.appendChild(chip);
+  });
+}
+
+async function send(){
+  const text = inputEl.value.trim();
+  if(!text && state.attachments.length===0) return;
+  inputEl.value='';
+  const hasImages = state.attachments.some(a=>a.type==='image');
+  addMsg('user', text + (state.attachments.length? `  [${state.attachments.length} attachment(s)]` : ''));
+
+  const routeText = text || 'describe this attachment';
+  const {provider, reason} = detectProvider(routeText);
+  const bodyEl = addMsg('bot', 'Thinking…',
+    (provider.startsWith('custom:') ? reason : labelMap[provider]) + ' — routed by: ' + reason);
+
+  const fullPrompt = buildPromptWithAttachments(text || 'Describe the attached image(s).');
+  const images = state.attachments.filter(a=>a.type==='image');
+
+  try{
+    let reply;
+    if(provider.startsWith('custom:')){
+      const cp = state.customProviders.find(c=>'custom:'+c.id===provider);
+      if(!cp.key){ throw new Error(`No API key set for ${cp.name}.`); }
+      if(images.length) throw new Error(`${cp.name} image support isn't wired up for custom providers yet — try a text-only message, or use Gemini/OpenAI for images.`);
+      reply = await callCustom(fullPrompt, cp);
+    } else {
+      const key = state.keys[provider];
+      if(!key){ throw new Error(`No API key set for ${provider}. Open Settings (⚙) and add one.`); }
+      if(images.length && provider==='gemini') reply = await callGeminiVision(fullPrompt, key, images);
+      else if(images.length && provider==='openai') reply = await callOpenAIVision(fullPrompt, key, images);
+      else if(images.length) throw new Error(`${provider} image support isn't wired up — try Gemini or OpenAI for images.`);
+      else reply = await dispatch[provider](fullPrompt, key);
+    }
+    bodyEl.textContent = reply;
+  }catch(e){
+    bodyEl.textContent = 'Error: ' + e.message + (provider==='claude' ? '\n\n(Anthropic\'s API blocks direct browser requests — Claude routing needs a small backend proxy to work. Gemini, OpenAI and Groq work directly from the browser.)' : '');
+    bodyEl.classList.add('err');
+  }
+  state.attachments = [];
+  renderAttachStrip();
+}
+
+async function callGeminiVision(prompt, key, images){
+  const parts = [{text:prompt}];
+  images.forEach(img=>{
+    const [, mime, b64] = img.dataUrl.match(/^data:(.*?);base64,(.*)$/) || [];
+    if(b64) parts.push({ inline_data:{ mime_type: mime, data: b64 } });
+  });
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`,{
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ contents:[{ parts }] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || 'Gemini request failed');
+  return data?.candidates?.[0]?.content?.parts?.map(p=>p.text).join('') || '(empty response)';
+}
+
+async function callOpenAIVision(prompt, key, images){
+  const content = [{type:'text', text:prompt}];
+  images.forEach(img=>{ content.push({ type:'image_url', image_url:{ url: img.dataUrl } }); });
+  const res = await fetch('https://api.openai.com/v1/chat/completions',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
+    body: JSON.stringify({ model:'gpt-4o-mini', messages:[{role:'user', content}] })
+  });
+  const data = await res.json();
+  if(!res.ok) throw new Error(data?.error?.message || 'OpenAI request failed');
+  return data?.choices?.[0]?.message?.content || '(empty response)';
+}
+
+// --- paste-to-attach (images and text files) ---
+inputEl.addEventListener('paste', async (e)=>{
+  const items = Array.from(e.clipboardData?.items || []);
+  let handledFile = false;
+  for(const item of items){
+    if(item.kind==='file'){
+      const file = item.getAsFile();
+      if(!file) continue;
+      handledFile = true;
+      if(file.type.startsWith('image/')){
+        const dataUrl = await new Promise(res=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.readAsDataURL(file); });
+        state.attachments.push({type:'image', name:file.name||'pasted-image', dataUrl});
+      } else {
+        const text = await new Promise(res=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.readAsText(file); });
+        state.attachments.push({type:'file', name:file.name||'pasted-file', text});
+      }
+    }
+  }
+  if(handledFile){ e.preventDefault(); renderAttachStrip(); }
+});
+
+document.getElementById('sendBtn').onclick = send;
+inputEl.addEventListener('keydown', e=>{
+  if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); }
+});
+
+// Settings dialog
+const dlg = document.getElementById('settingsDlg');
+
+// --- one-time terms dialog, shown once per device ---
+const termsDlg = document.getElementById('termsDlg');
+const TERMS_KEY = 'neurix_terms_agreed_v1';
+try{
+  if(!localStorage.getItem(TERMS_KEY)){
+    termsDlg.showModal();
+  }
+}catch(e){ /* storage unavailable: just skip showing it again */ }
+document.getElementById('agreeTermsBtn').onclick = ()=>{
+  try{ localStorage.setItem(TERMS_KEY, '1'); }catch(e){}
+  termsDlg.close();
+};
+document.getElementById('settingsBtn').onclick = ()=>dlg.showModal();
+document.getElementById('closeSettings').onclick = ()=>{
+  state.keys.gemini = document.getElementById('k_gemini').value.trim();
+  state.keys.claude = document.getElementById('k_claude').value.trim();
+  state.keys.openai = document.getElementById('k_openai').value.trim();
+  state.keys.groq   = document.getElementById('k_groq').value.trim();
+  dlg.close();
+};
+document.getElementById('closeSettingsX').onclick = ()=>{ dlg.close(); };
+
+function renderRouting(){
+  const list = document.getElementById('routingList');
+  list.innerHTML='';
+  state.routes.forEach(r=>{
+    const row = document.createElement('div');
+    row.className='route-row';
+    row.innerHTML = `<span>${r.label}</span><strong>${r.provider}</strong>`;
+    list.appendChild(row);
+  });
+}
+renderRouting();
+
+function renderCustomList(){
+  const list = document.getElementById('customList');
+  list.innerHTML='';
+  if(state.customProviders.length===0){
+    list.innerHTML = '<p class="hint">No custom APIs added yet.</p>';
+    return;
+  }
+  state.customProviders.forEach(c=>{
+    const row = document.createElement('div');
+    row.className='custom-row';
+    row.innerHTML = `<span>${c.name} — triggers: ${c.keywords.join(', ')||'(none set)'}</span>`;
+    const rm = document.createElement('button');
+    rm.textContent='Remove';
+    rm.onclick = ()=>{ state.customProviders = state.customProviders.filter(x=>x.id!==c.id); renderCustomList(); };
+    row.appendChild(rm);
+    list.appendChild(row);
+  });
+}
+renderCustomList();
+
+document.getElementById('addCustomBtn').onclick = ()=>{
+  const name = document.getElementById('c_name').value.trim();
+  const url = document.getElementById('c_url').value.trim();
+  const model = document.getElementById('c_model').value.trim();
+  const key = document.getElementById('c_key').value.trim();
+  const keywords = document.getElementById('c_keywords').value.trim().toLowerCase().split(',').map(k=>k.trim()).filter(Boolean);
+  if(!name || !url){ alert('Name and endpoint URL are required.'); return; }
+  state.customProviders.push({ id: Date.now().toString(36), name, url, model, key, keywords });
+  ['c_name','c_url','c_model','c_key','c_keywords'].forEach(id=>document.getElementById(id).value='');
+  renderCustomList();
+};
+</script>
+</body>
+</html>
