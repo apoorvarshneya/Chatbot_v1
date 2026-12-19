@@ -1,4 +1,4 @@
-# Inkwell
+# NeuriX
 
 An e-ink styled AI chat. Add several free model APIs in **Account · Models**, paste only the model, URL, key and limits, and Inkwell switches to the next model when one hits its usage limit.
 
